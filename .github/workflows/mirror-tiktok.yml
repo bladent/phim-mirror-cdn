@@ -1,0 +1,59 @@
+name: Mirror 4K M3U8 to TikTok Ads CDN
+
+on:
+  workflow_dispatch:
+    inputs:
+      concurrency:
+        description: "Parallel segment uploads per runner (1-16)"
+        required: false
+        default: "8"
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Mirror shard ${{ matrix.shard }}/20
+        env:
+          TIKTOK_COOKIE: ${{ secrets.TIKTOK_COOKIE }}
+        run: |
+          mkdir -p mirrored_out
+          node scripts/mirror-m3u8-tiktok.mjs \
+            --dir=data/playlists \
+            --out=mirrored_out \
+            --shard=${{ matrix.shard }} \
+            --total-shards=20 \
+            --concurrency=${{ inputs.concurrency || '8' }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mirrored-shard-${{ matrix.shard }}
+          path: mirrored_out/*.m3u8
+          if-no-files-found: ignore
+
+  merge:
+    needs: mirror
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mirrored-shard-*
+          path: all_mirrored
+          merge-multiple: true
+      - name: Package final playlists
+        run: ls -la all_mirrored | head -n 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: playlists-ibyteimg-all
+          path: all_mirrored/*.m3u8
+          if-no-files-found: ignore
